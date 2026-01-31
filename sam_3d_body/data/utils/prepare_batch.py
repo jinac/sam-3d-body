@@ -76,3 +76,26 @@ def prepare_batch(
 
     batch["img_ori"] = [NoCollate(img)]
     return batch
+
+
+def merge_batches(batches: list) -> tuple:
+    """Merge per-image batches into one mega-batch along the person dimension.
+
+    Each input batch has shape (1, N_i, ...) for tensor fields.
+    Returns (merged_batch, person_counts) where person_counts[i] = N_i.
+    Assumes all images share the same camera intrinsics.
+    """
+    person_counts = [b["img"].shape[1] for b in batches]
+    merged = {}
+    for key in [
+        "img", "img_size", "ori_img_size", "bbox_center", "bbox_scale",
+        "bbox", "affine_trans", "mask", "mask_score",
+    ]:
+        merged[key] = torch.cat([b[key] for b in batches], dim=1)
+    merged["person_valid"] = torch.cat(
+        [b["person_valid"] for b in batches], dim=1
+    )
+    # Same camera intrinsics assumed — take from first batch
+    merged["cam_int"] = batches[0]["cam_int"]
+    merged["img_ori"] = [b["img_ori"][0] for b in batches]
+    return merged, person_counts

@@ -64,6 +64,18 @@ class HumanDetector:
     def run_human_detection(self, img, **kwargs):
         return self.detector_func(self.detector, img, **kwargs)
 
+    def run_human_detection_batch(self, images, **kwargs):
+        """Run detection on multiple images sequentially.
+
+        Args:
+            images: list of BGR numpy arrays (for vitdet) or RGB (for sam3)
+
+        Returns:
+            list of (N_i, 4) numpy arrays of boxes per image
+        """
+        return [self.detector_func(self.detector, img, **kwargs)
+                for img in images]
+
 
 def load_detectron2_vitdet(path=""):
     """
@@ -135,3 +147,55 @@ def run_detectron2_vitdet(
     )  # shape: [len(boxes),]
     boxes = boxes[sorted_indices]
     return boxes
+
+
+def run_detectron2_vitdet_batch(
+    detector,
+    images,
+    det_cat_id: int = 0,
+    bbox_thr: float = 0.5,
+    nms_thr: float = 0.3,
+    default_to_full_image: bool = False,
+):
+    """Batched ViTDet detection on multiple images.
+
+    Detectron2 natively supports batched inference via a list of input dicts.
+    """
+    import detectron2.data.transforms as T
+
+    IMAGE_SIZE = 1024
+    transforms = T.ResizeShortestEdge(short_edge_length=IMAGE_SIZE, max_size=IMAGE_SIZE)
+
+    inputs_list = []
+    orig_sizes = []
+    for img in images:
+        height, width = img.shape[:2]
+        orig_sizes.append((height, width))
+        img_transformed = transforms(T.AugInput(img)).apply_image(img)
+        img_transformed = torch.as_tensor(
+            img_transformed.astype("float32").transpose(2, 0, 1)
+        )
+        inputs_list.append({"image": img_transformed, "height": height, "width": width})
+
+    with torch.no_grad():
+        det_out = detector(inputs_list)
+
+    results = []
+    for i, (det_result, (height, width)) in enumerate(zip(det_out, orig_sizes)):
+        det_instances = det_result["instances"]
+        valid_idx = (det_instances.pred_classes == det_cat_id) & (
+            det_instances.scores > bbox_thr
+        )
+        if valid_idx.sum() == 0 and default_to_full_image:
+            boxes = np.array([0, 0, width, height]).reshape(1, 4)
+        else:
+            boxes = det_instances.pred_boxes.tensor[valid_idx].cpu().numpy()
+
+        if len(boxes) > 0:
+            sorted_indices = np.lexsort(
+                (boxes[:, 3], boxes[:, 2], boxes[:, 1], boxes[:, 0])
+            )
+            boxes = boxes[sorted_indices]
+        results.append(boxes)
+
+    return results

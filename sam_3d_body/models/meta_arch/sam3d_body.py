@@ -1194,6 +1194,26 @@ class SAM3DBody(BaseModel):
 
         return pose_output
 
+    def run_inference_batch(
+        self,
+        batch: Dict,
+        inference_type: str = "body",
+    ):
+        """Run batched inference across multiple images (body-only).
+
+        All person crops are already merged into a single batch along the
+        person dimension by merge_batches().  Since person crops are
+        independent during the forward pass, this is equivalent to running
+        forward_step on each image separately.
+        """
+        if inference_type != "body":
+            raise ValueError(
+                f"run_inference_batch only supports inference_type='body', "
+                f"got '{inference_type}'"
+            )
+        pose_output = self.forward_step(batch, decoder_type="body")
+        return pose_output
+
     def run_inference(
         self,
         img,
